@@ -1460,15 +1460,17 @@ class VoicePilotApp:
                 self._action_gate = None
 
     def abort(self, *, keep_record_request=False):
+        # Cancel before hands-free cleanup can wake a paused action. The
+        # cancellation flag also gates persistent browser/file permissions.
+        if self.busy or self.recording or getattr(self, "_action_gate", None) is not None:
+            self.stop_event.set()
+        self.control_permit.revoke()
         self.speaker.stop()
         self._duplex_revision = None
         if not keep_record_request and getattr(getattr(self, "handsfree", None), "enabled", False):
             self.stop_handsfree("停止ボタンでハンズフリーを終了しました")
         if not keep_record_request:
             self._record_after_cancel = False
-        # A Stop (including Ctrl+Alt+Esc) always revokes future actions.
-        # Clearing stop_event later cannot implicitly re-arm this permit.
-        self.control_permit.revoke()
         self._refresh_control_lock_ui()
         if not self.busy and not self.recording:
             if getattr(self, "dictation_target", None) is not None:
@@ -1476,7 +1478,6 @@ class VoicePilotApp:
                 self._apply_phase()
                 self.log("文章入力モードを終了しました")
             return
-        self.stop_event.set()
         gate = getattr(self, "_action_gate", None)
         if gate is not None:
             gate.resume()
@@ -1493,6 +1494,7 @@ class VoicePilotApp:
 
     def close(self):
         self._closing = True
+        self.stop_event.set()
         self.control_permit.revoke()
         self.handsfree.stop()
         monitor = getattr(self, "_interrupt_monitor", None)
@@ -1504,7 +1506,6 @@ class VoicePilotApp:
         self._record_after_cancel = False
         self.dictation_target = None
         self.speaker.close()
-        self.stop_event.set()
         if self.recording:self._stop_record(discard=True)
         self.ui.shutdown()
         self.root.destroy()

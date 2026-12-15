@@ -135,12 +135,15 @@ class ReleasePermissionTests(unittest.TestCase):
 
     def test_pr_tests_have_read_only_github_permissions(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-        tests, publish = workflow.split("  publish:\n", 1)
-        self.assertIn("permissions:\n  contents: read", tests)
-        self.assertNotIn("contents: write", tests)
-        self.assertIn("    permissions:\n      contents: write", publish)
-        self.assertIn("if: github.event_name != 'pull_request'", publish)
-        self.assertIn("needs: test-and-build", publish)
+        self.assertIn("permissions:\n  contents: read", workflow)
+        self.assertNotRegex(workflow, r"(?m)^\s*contents:\s*write\b")
+        self.assertNotRegex(workflow, r"(?m)^\s*permissions:\s*write-all\b")
+        self.assertNotRegex(workflow, r"(?m)^\s*publish:\s*$")
+        self.assertIn(
+            "if: github.event_name != 'pull_request'\n"
+            "        uses: actions/upload-artifact@",
+            workflow,
+        )
 
 
 if __name__ == "__main__":

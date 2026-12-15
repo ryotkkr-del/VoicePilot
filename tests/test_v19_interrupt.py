@@ -293,5 +293,48 @@ class DuplexReplacementTests(unittest.TestCase):
         self.assertEqual(worker.call_args.kwargs["args"][0], "下へスクロールして")
 
 
+class StopOrderingTests(unittest.TestCase):
+    def make_app(self):
+        app = VoicePilotApp.__new__(VoicePilotApp)
+        app.stop_event = threading.Event()
+        app.control_permit = Mock()
+        app.speaker = Mock()
+        app.handsfree = Mock(enabled=True)
+        app._interrupt_monitor = Mock()
+        app._action_gate = Mock()
+        app._closing = False
+        app.recording = False
+        app.busy = True
+        app.dictation_target = None
+        app._record_after_cancel = True
+        app.set_phase = Mock()
+        app.log = Mock()
+        app._apply_phase = Mock()
+        app._refresh_control_lock_ui = Mock()
+        app.root = Mock()
+        app.ui = Mock()
+        app.bridge = Mock()
+
+        def verify_cancelled_before_wakeup():
+            self.assertTrue(app.stop_event.is_set())
+            app.control_permit.revoke.assert_called_once_with()
+
+        app._action_gate.resume.side_effect = verify_cancelled_before_wakeup
+        return app
+
+    def test_gui_stop_cancels_before_handsfree_wakes_action_gate(self):
+        app = self.make_app()
+        app.abort()
+        app._action_gate.resume.assert_called()
+        app.handsfree.stop.assert_called_once_with()
+        self.assertFalse(app._record_after_cancel)
+
+    def test_app_close_cancels_before_waking_action_gate(self):
+        app = self.make_app()
+        app.close()
+        app._action_gate.resume.assert_called_once_with()
+        app.bridge.close.assert_called_once_with()
+
+
 if __name__ == '__main__':
     unittest.main()
