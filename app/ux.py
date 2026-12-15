@@ -3,7 +3,7 @@
 All UI presentations use this single state description to avoid contradictory
 labels (e.g. 'ready' while inference is still running).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,35 @@ def presentation(stage: str, *, heard_voice: bool = False, elapsed: float = 0,
         if heard_voice:
             return Presentation("声を検出しました", "話し終えたら自動で認識します", "recording", False, True)
     return PRESENTATIONS[stage]
+
+
+def session_presentation(stage: str, *, handsfree: bool = False, busy: bool = False,
+                         paused: bool = False, dictation: bool = False,
+                         recording_pending: bool = False, heard_voice: bool = False,
+                         elapsed: float = 0, auto_stop: bool = True,
+                         detail: str | None = None) -> Presentation:
+    """Resolve one session status for both the main and mini windows."""
+    p = presentation(stage, heard_voice=heard_voice, elapsed=elapsed, auto_stop=auto_stop)
+    if detail:
+        p = replace(p, hint=detail[:115])
+    p = replace(p, can_stop=p.can_stop or handsfree or dictation or recording_pending)
+    if stage == "cancelling":
+        if recording_pending:
+            p = replace(p, hint="操作が止まってから録音します。「停止」で録音予約も取り消せます")
+        return p
+    if stage not in {"listening", "transcribing", "confirming"}:
+        if handsfree and not busy:
+            p = replace(p, title="ハンズフリー待受中", tone="success",
+                        hint="声で指示できます。「停止」で終了。無操作3分でも終了します")
+        elif handsfree and paused:
+            p = replace(p, title="一時停止中", tone="warning",
+                        hint="「続けて」で再開。「停止」または「やめて」で中止")
+        elif handsfree and busy and stage == "acting":
+            p = replace(p, hint="「待って」「やめて」で操作に割り込めます")
+        if dictation and not busy:
+            p = replace(p, title="文章入力モード", tone="working",
+                        hint="Ctrl + Alt + Space で話す。「停止」で入力モードを終了")
+    return p
 
 
 def meter_level(rms: float, threshold: float) -> int:

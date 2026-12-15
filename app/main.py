@@ -23,7 +23,7 @@ from .audio import Microphone, SpeechRecognizer
 from .bridge import BrowserBridge
 from .hotkey import register_windows_hotkey
 from .win_actions import WindowsController, current_process_elevated
-from .ux import presentation, meter_level, friendly_error
+from .ux import session_presentation, meter_level, friendly_error
 from .ui_dispatch import UIDispatcher
 from .voice_feedback import SpeechFeedback, result_announcement
 from .chatgpt_handoff import extract_chatgpt_request, prepare_chatgpt_handoff
@@ -209,6 +209,18 @@ class VoicePilotApp:
                          activeforeground=WHITE if primary else INK, relief="flat",
                          borderwidth=0, padx=14, pady=8, font=(FONT,10,"bold"), cursor="hand2")
 
+    def stop_button(self, parent):
+        button = self.button(parent, "■ 停止", self.abort)
+        button.configure(bg="#B91C1C", fg=WHITE, activebackground="#991B1B",
+                         activeforeground=WHITE, disabledforeground="#64748B",
+                         takefocus=True, state="disabled")
+        return button
+
+    def _wrap_status_hint(self, event):
+        width = max(1, event.width - 4)
+        if int(self.status_hint.cget("wraplength")) != width:
+            self.status_hint.configure(wraplength=width)
+
     def card(self, parent, y=10):
         frame = tk.Frame(parent, bg=WHITE, padx=14, pady=12,
                          highlightbackground=BORDER, highlightthickness=1)
@@ -223,8 +235,23 @@ class VoicePilotApp:
         self.root.minsize(440, min(480, screen_height - 100))
         self.root.configure(bg=BG)
 
-        # The entire panel is scrollable: settings and error details must remain
-        # reachable on compact screens and at 125–200% Windows scaling.
+        # Keep status and Stop outside the scrolling panel, including in settings.
+        session_bar = tk.Frame(self.root, bg=WHITE, padx=16, pady=9,
+                               highlightbackground=BORDER, highlightthickness=1)
+        session_bar.pack(side="top", fill="x")
+        session_bar.grid_columnconfigure(0, weight=1)
+        self.status_label = tk.Label(session_bar, text="準備完了", bg=WHITE, fg=MUTED,
+                                     font=(FONT, 11, "bold"), anchor="w", justify="left")
+        self.status_label.grid(row=0, column=0, sticky="ew")
+        self.status_hint = tk.Label(session_bar, text="Ctrl + Alt + Space で話す", bg=WHITE,
+                                    fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
+                                    wraplength=300)
+        self.status_hint.grid(row=1, column=0, sticky="ew", pady=(2, 0), padx=(0, 10))
+        self.status_hint.bind("<Configure>", self._wrap_status_hint)
+        self.abort_button = self.stop_button(session_bar)
+        self.abort_button.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        # Secondary controls and the log remain reachable on compact screens.
         holder = tk.Frame(self.root, bg=BG)
         holder.pack(fill="both", expand=True)
         holder.grid_rowconfigure(0, weight=1)
@@ -249,7 +276,6 @@ class VoicePilotApp:
         self.conn_label.pack(side="right",pady=9)
         self.settings_button = self.button(head, "設定", self.toggle_settings)
         self.settings_button.pack(side="right", padx=(0,8))
-        tk.Label(shell,text="声でPCを操作。難しい画面では画像も認識します。",font=(FONT,10),bg=BG,fg=MUTED).pack(anchor="w",pady=(1,5))
         lock_card = self.card(shell, 8)
         lock_row = tk.Frame(lock_card, bg=WHITE)
         lock_row.pack(fill="x")
@@ -260,8 +286,10 @@ class VoicePilotApp:
         self.control_lock_button = self.button(
             lock_row, "5分間だけ操作を許可", self.toggle_control_permission)
         self.control_lock_button.pack(side="right")
-        tk.Label(lock_card, text="起動時は操作禁止。停止で再ロックします。",
-                 bg=WHITE, fg=MUTED, font=(FONT, 9)).pack(anchor="w", pady=(5, 0))
+        self.control_lock_hint = tk.Label(lock_card, text="停止すると一時許可を解除します。",
+                                          bg=WHITE, fg=MUTED, font=(FONT, 9),
+                                          anchor="w", justify="left", wraplength=330)
+        self.control_lock_hint.pack(fill="x", pady=(5, 0))
 
         talk = self.card(shell, 10)
         row = tk.Frame(talk,bg=WHITE)
@@ -270,8 +298,6 @@ class VoicePilotApp:
         self.rec_button.pack(side="left")
         self.dictation_button = self.button(row, "文章入力", self.toggle_dictation)
         self.dictation_button.pack(side="left", padx=(6,0))
-        self.status_label = tk.Label(row,text="準備完了",font=(FONT,10),bg=WHITE,fg=MUTED)
-        self.status_label.pack(side="left",padx=12)
         self.record_meter = tk.Frame(talk, bg=WHITE)
         self.record_meter.pack(anchor="w", pady=(8, 0))
         self.meter_segments = []
@@ -280,9 +306,6 @@ class VoicePilotApp:
             segment.pack(side="left", padx=(0, 4))
             self.meter_segments.append(segment)
         self.record_meter.pack_forget()
-        self.status_hint = tk.Label(talk, text="Ctrl + Alt + Space で話す", bg=WHITE,
-                                    fg=MUTED, font=(FONT, 9), anchor="w")
-        self.status_hint.pack(fill="x", pady=(8, 0))
         hfrow = tk.Frame(talk, bg=WHITE)
         hfrow.pack(fill="x", pady=(6, 0))
         self.handsfree_button = self.button(hfrow, "デュプレックス開始", self.toggle_handsfree)
@@ -290,8 +313,6 @@ class VoicePilotApp:
         tk.Label(hfrow, text="実行中も「やっぱり〜」で指示変更（無操作3分で終了）",
                  bg=WHITE, fg=MUTED, font=(FONT, 9)).pack(side="left", padx=(8, 0))
         self.button(row,"小さく表示",self.open_mini).pack(side="right")
-        self.abort_button=self.button(row,"■ 停止",self.abort)
-        self.abort_button.pack(side="right", padx=(0,6))
         tk.Label(talk,text="録音: Ctrl + Alt + Space   ·   中止: Ctrl + Alt + Esc",bg=WHITE,fg=MUTED,font=(FONT,9)).pack(anchor="w",pady=(5,0))
         self.auto_stop = tk.BooleanVar(value=self.config.get("auto_stop",True))
         tk.Checkbutton(talk,text="話し終わったら自動で実行（約1.4秒の無音を検知）",
@@ -321,8 +342,9 @@ class VoicePilotApp:
         self.screen_button.pack(side="left")
         self.long_task_button = self.button(quickrow, "長い作業（確認付き）", self.start_long_task)
         self.long_task_button.pack(side="left", padx=(7, 0))
-        tk.Label(quickrow, text="読み取りのみ・PCを操作しません", bg=WHITE,
-                 fg=MUTED, font=(FONT, 9)).pack(side="left", padx=(8, 0))
+        tk.Label(input_card, text="画面の説明は読み取りのみ。長い作業は確認後に操作します。",
+                 bg=WHITE, fg=MUTED, font=(FONT, 9),
+                 anchor="w", justify="left", wraplength=330).pack(fill="x", pady=(5, 0))
 
         settings=self.card(shell)
         self.settings_card = settings
@@ -470,7 +492,7 @@ class VoicePilotApp:
         self.mini.title("VoicePilot – ミニ")
         x=max(0,self.root.winfo_rootx()+40)
         y=max(0,self.root.winfo_rooty()+40)
-        self.mini.geometry(f"350x126+{x}+{y}")
+        self.mini.geometry(f"390x146+{x}+{y}")
         self.mini.resizable(False,False)
         self.mini.configure(bg=WHITE)
         # Do not cover the user's target controls just to keep our panel visible.
@@ -483,7 +505,7 @@ class VoicePilotApp:
         self.mini_status=tk.Label(row,text="準備完了",bg=WHITE,fg=MUTED,font=(FONT,9))
         self.mini_status.pack(side="right")
         self.mini_hint = tk.Label(frame, text="Ctrl + Alt + Space で話す", bg=WHITE,
-                                  fg=MUTED, font=(FONT,8), anchor="w")
+                                  fg=MUTED, font=(FONT,8), anchor="w", justify="left", wraplength=358)
         self.mini_hint.pack(side="bottom", fill="x", pady=(3,0))
         btns=tk.Frame(frame,bg=WHITE)
         btns.pack(fill="x",pady=(10,0))
@@ -491,7 +513,8 @@ class VoicePilotApp:
         self.mini_rec_button.pack(side="left")
         self.mini_handsfree_button = self.button(btns, "連続ON", self.toggle_handsfree)
         self.mini_handsfree_button.pack(side="left", padx=(5,0))
-        self.button(btns,"停止",self.abort).pack(side="left",padx=8)
+        self.mini_abort_button = self.stop_button(btns)
+        self.mini_abort_button.pack(side="left", padx=(5, 0))
         self.button(btns,"画面を開く",self.close_mini).pack(side="right")
         self.mini.protocol("WM_DELETE_WINDOW",self.close_mini)
         self.root.withdraw()
@@ -632,24 +655,32 @@ class VoicePilotApp:
         self.ui.post(append)
 
     def _apply_phase(self, heard_voice=False, elapsed=0):
-        p = presentation(self.phase, heard_voice=heard_voice, elapsed=elapsed,
-                         auto_stop=self.auto_stop.get())
+        hf_on = self.handsfree.enabled
+        gate = getattr(self, "_action_gate", None)
+        p = session_presentation(
+            self.phase, handsfree=hf_on, busy=self.busy,
+            paused=bool(gate is not None and gate.paused),
+            dictation=bool(self.dictation_target),
+            recording_pending=self._record_after_cancel,
+            heard_voice=heard_voice, elapsed=elapsed,
+            auto_stop=self.auto_stop.get(), detail=self._status_detail)
         colors = {"neutral": MUTED, "recording": "#C2410C",
                   "working": ACCENT, "success": "#15803D",
                   "warning": "#A16207", "error": "#B91C1C"}
         self.status_label.configure(text=p.title, fg=colors[p.tone])
-        hint = self._status_detail or p.hint
-        self.status_hint.configure(text=hint[:115])
+        self.status_hint.configure(text=p.hint)
         recording = self.phase == "listening"
         if recording:
             if not self.record_meter.winfo_manager():
-                self.record_meter.pack(anchor="w", after=self.status_hint, pady=(5,0))
+                self.record_meter.pack(anchor="w", pady=(5, 0))
         elif self.record_meter.winfo_manager():
             self.record_meter.pack_forget()
         can_interrupt = self.busy and not recording
         can_speak = p.can_record or recording or can_interrupt
         self.rec_button.configure(state="normal" if can_speak else "disabled")
-        self.abort_button.configure(state="normal" if p.can_stop or self.dictation_target else "disabled")
+        stop_state = "normal" if p.can_stop else "disabled"
+        self.abort_button.configure(state=stop_state,
+                                    bg="#B91C1C" if p.can_stop else "#EDF2F7")
         self.dictation_button.configure(
             text="入力終了" if self.dictation_target else "文章入力",
             state="disabled" if self.busy or recording else "normal")
@@ -659,37 +690,19 @@ class VoicePilotApp:
         self.chatgpt_button.configure(state=entry_action_state)
         self.screen_button.configure(state=entry_action_state)
         self.long_task_button.configure(state=entry_action_state)
-        hf_on = self.handsfree.enabled
         self.handsfree_button.configure(
             text="■ デュプレックス終了" if hf_on else "デュプレックス開始",
             bg="#15803D" if hf_on else "#EDF2F7",
             fg=WHITE if hf_on else INK,
             state="normal" if hf_on or not self.busy and not recording else "disabled")
-        if hf_on and not recording and not self.busy:
-            hint = "デュプレックス待受：声で指示できます／3分無操作で自動終了"
-            self.status_label.configure(text="デュプレックス待受中", fg="#15803D")
-            self.status_hint.configure(text=hint)
-        elif hf_on and self.busy:
-            gate = getattr(self, "_action_gate", None)
-            if gate is not None and gate.paused:
-                hint = "一時停止中：「続けて」で再開／「やめて」で中止"
-                self.status_label.configure(text="音声で一時停止中", fg="#A16207")
-            else:
-                hint = "操作中も「待って」「やめて」で割り込みできます"
-            self.status_hint.configure(text=hint)
-        if self.dictation_target and not self.busy and not recording:
-            hint = "文章入力中：Ctrl+Alt+Spaceで話す／「入力終了」で解除"
-            self.status_label.configure(text="文章入力モード", fg=ACCENT)
-            self.status_hint.configure(text=hint)
-        if self._record_after_cancel:
-            hint = "現在の操作を止めたあと、録音を開始します"
-            self.status_hint.configure(text=hint)
         self._refresh_record_buttons()
         if self.mini and self.mini.winfo_exists():
             self.mini_status.configure(text=p.title, fg=colors[p.tone])
-            self.mini_handsfree_button.configure(text="連続OFF" if self.handsfree.enabled else "連続ON")
-            self.mini_hint.configure(text=hint[:52])
+            self.mini_handsfree_button.configure(text="連続OFF" if hf_on else "連続ON")
+            self.mini_hint.configure(text=p.hint)
             self.mini_rec_button.configure(state="normal" if can_speak else "disabled")
+            self.mini_abort_button.configure(state=stop_state,
+                                             bg="#B91C1C" if p.can_stop else "#EDF2F7")
 
     def set_phase(self, stage):
         def update():
@@ -731,11 +744,16 @@ class VoicePilotApp:
         self.root.after(10_000, self._refresh_control_lock_timer)
 
     def _refresh_control_lock_ui(self):
+        persistent = self._persistent_browser_file_access_enabled()
+        if hasattr(self, "control_lock_hint"):
+            self.control_lock_hint.configure(
+                text=("停止すると一時許可を解除します。限定の常時許可は設定で変更できます。"
+                      if persistent else "停止すると一時許可を解除します。"))
         if self.control_permit.allowed():
             self.control_lock_label.configure(
                 text="● PC操作を一時許可中（最大5分）", fg="#166534")
             self.control_lock_button.configure(text="操作をロック")
-        elif self._persistent_browser_file_access_enabled():
+        elif persistent:
             self.control_lock_label.configure(
                 text="● Chrome・ファイル操作を常時許可中（限定）", fg="#166534")
             self.control_lock_button.configure(text="5分間だけ全PC操作を許可")
